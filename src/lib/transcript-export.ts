@@ -49,7 +49,7 @@ export function formatTranscript(info: ArchiveInfo, captions: Caption[], format:
     const originalIsChinese = caption.originalLanguage ? /^zh(?:-|$)/i.test(caption.originalLanguage) : info.direction === "zh-en";
     const chinese = traditionalChinese(line(originalIsChinese ? caption.original : caption.translation));
     const english = line(originalIsChinese ? caption.translation : caption.original);
-    lines.push(`[${elapsedTime(caption.receivedAt - info.startedAt)} | ${wallTime(caption.receivedAt)}] 發言者 ${line(caption.speaker)}${caption.final ? "" : " [未完成]"}`);
+    lines.push(`[${elapsedTime(caption.receivedAt - info.startedAt)} | ${wallTime(caption.receivedAt)}] 發言者 ${line(caption.speaker)}${caption.translationIncomplete ? " [譯文缺漏]" : caption.final ? "" : " [未完成]"}`);
     if (format === "zh" || format === "bilingual") lines.push(`${format === "bilingual" ? "中文：" : ""}${chinese || "[尚無中文字幕]"}`);
     if (format === "en" || format === "bilingual") lines.push(`${format === "bilingual" ? "English: " : ""}${english || "[English caption unavailable]"}`);
     lines.push("");

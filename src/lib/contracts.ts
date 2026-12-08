@@ -27,6 +27,8 @@ export interface Session extends PublicSession {
   agentId: string | null;
   viewers: Record<string, { uid: number; createdAt: number }>;
   attemptId: string | null;
+  attemptStartedAt?: number;
+  nextAgentCheckAt?: number;
 }
 
 export interface JoinCredentials {

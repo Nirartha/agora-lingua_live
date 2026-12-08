@@ -3,6 +3,8 @@ import { DIRECTIONS, type Session } from "../contracts";
 import { AppError, config } from "./config";
 
 type Settings = ReturnType<typeof config>;
+export interface AgentStatus { status: string; agentId?: string; channel?: string; rtcUid?: string }
+
 export interface AgentJoin { agentId: string; requestId: string }
 
 export class AgoraService {
@@ -78,13 +80,18 @@ export class AgoraService {
     if (!response.ok && response.status !== 404) throw new AppError(502, "STOP_FAILED", `停止尚未成功（HTTP ${response.status}），請稍後重試。`);
   }
 
-  async query(agentId: string) {
+  async query(agentId: string): Promise<AgentStatus> {
     let response;
     try { response = await this.fetcher(this.url(`/agents/${encodeURIComponent(agentId)}`), { headers: this.headers(), signal: AbortSignal.timeout(10000), cache: "no-store" }); }
     catch { throw new AppError(502, "QUERY_FAILED", "暫時無法查詢翻譯狀態。"); }
     if (response.status === 404) return { status: "STOPPED" };
     if (!response.ok) throw new AppError(502, "QUERY_FAILED", "翻譯狀態查詢未成功。");
     const body = await response.json();
-    return { status: String(body.status || "UNKNOWN") };
+    return {
+      status: String(body.status || "UNKNOWN"),
+      agentId: typeof body.agent_id === "string" ? body.agent_id : undefined,
+      channel: typeof body.channel === "string" ? body.channel : undefined,
+      rtcUid: typeof body.agent_rtc_uid === "string" || typeof body.agent_rtc_uid === "number" ? String(body.agent_rtc_uid) : undefined,
+    };
   }
 }

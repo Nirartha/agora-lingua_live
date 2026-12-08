@@ -42,6 +42,7 @@ export function Studio() {
   const [copied, setCopied] = useState(false);
   const [elapsed, setElapsed] = useState("00:00:00");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [recoveryAgentId, setRecoveryAgentId] = useState("");
   const [qrOpen, setQrOpen] = useState(true);
   const connectionRef = useRef<BrowserSession | null>(null);
   const closingRef = useRef<Promise<void>>(Promise.resolve());
@@ -86,15 +87,20 @@ export function Studio() {
     if (!room?.session.id) return;
     let alive = true;
     const controller = new AbortController();
+    let polling = false;
     const poll = async () => {
+      if (polling || busyRef.current) return;
+      polling = true;
+      const requestedRoom = roomRef.current;
       try {
         const data = await api<EventResult>(`/api/events/${room.session.id}`, { signal: controller.signal });
-        if (!alive || !roomRef.current) return;
+        if (!alive || !roomRef.current || busyRef.current || roomRef.current !== requestedRoom) return;
         saveRoom({ ...roomRef.current, session: data.session });
         if (data.session.status === "STOPPED") {
-          await connectionRef.current?.close(); connectionRef.current = null; setConnected(false); setLevel(0); setConnection("活動已結束");
+          await connectionRef.current?.close(); connectionRef.current = null; setConnected(false); setLevel(0); setConnection(data.session.error || "活動已結束");
         }
       } catch { /* A temporary status request failure must not tear down live media. */ }
+      finally { polling = false; }
     };
     void poll(); const timer = setInterval(poll, 5000);
     return () => { alive = false; controller.abort(); clearInterval(timer); };
@@ -182,11 +188,30 @@ export function Studio() {
     if (!room || busyRef.current) return;
     busyRef.current = true; setBusy("查詢服務");
     try {
-      const result = await api<EventResult & { remoteStatus: string }>(`/api/events/${room.session.id}/agent`, { method: "POST", key: room.hostKey });
+      const result = await api<EventResult & { remoteStatus: string; recovery?: { name: string; requestId: string } }>(`/api/events/${room.session.id}/agent`, { method: "POST", key: room.hostKey });
       saveRoom({ ...room, session: result.session });
-      setError(result.remoteStatus === "NO_KNOWN_AGENT" ? "尚無可查詢的 Agent ID，請在 Agora 服務後台核對這場活動；不要重複建立。" : t("服務查詢結果：{status}", {status: result.remoteStatus}));
+      setError(result.recovery
+        ? t("請在 Agora 服務後台以 {name} 或 Request ID {requestId} 查找 Agent。", result.recovery)
+        : result.remoteStatus === "NO_KNOWN_AGENT" ? "尚無可查詢的 Agent ID，請在 Agora 服務後台核對這場活動；不要重複建立。" : t("服務查詢結果：{status}", {status: result.remoteStatus}));
     } catch (reason) { setError(reason instanceof Error ? reason.message : "查詢失敗。"); }
     finally { setBusy(""); busyRef.current = false; }
+  };
+  const recoverAgent = async () => {
+    const current = roomRef.current;
+    if (!current || busyRef.current || !recoveryAgentId.trim()) return;
+    busyRef.current = true; setBusy("停止翻譯"); setError("");
+    try {
+      const result = await api<EventResult>(`/api/events/${current.session.id}/agent`, {
+        method: "POST", key: current.hostKey, body: { agentId: recoveryAgentId.trim() },
+      });
+      saveRoom({ ...current, session: result.session });
+      setRecoveryAgentId("");
+      setConnection("活動已結束");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "停止尚未完成，請再次嘗試。");
+    } finally {
+      setBusy(""); busyRef.current = false;
+    }
   };
   const newRoom = async () => {
     if (room && room.session.status !== "STOPPED") { setError("請先停止目前活動，再建立新活動。"); return; }
@@ -220,7 +245,7 @@ export function Studio() {
       <Brand channel={room?.session.channel} displayUrl={localViewerPath ? localizedUrl(`${localViewerPath}?view=display`, locale) : undefined} subtitleUrl={localViewerPath ? localizedUrl(`${localViewerPath}?view=subtitle`, locale) : undefined} onQrClick={() => setQrOpen(!qrOpen)} />
       <main className="studio-main">
         <div className="session-toolbar">
-          <div className="toolbar-identity"><span className="gradient-label">LIVE TRANSLATION</span><span className="toolbar-divider"/><span className="toolbar-project">Agora V2V</span><span className={`session-status ${live ? "is-live" : ""}`}><i/>{t(busy || (room ? STATUS_LABELS[room.session.status] : "尚未開始"))}</span></div>
+          <div className="toolbar-identity"><span className="gradient-label">LIVE TRANSLATION</span><span className="toolbar-divider"/><span className="toolbar-project">Agora V2V</span><span className={`session-status ${live ? "is-live" : ""}`}><i/>{t(busy || (room ? room.session.status === "STOPPED" && room.session.error || STATUS_LABELS[room.session.status] : "尚未開始"))}</span></div>
           <div className="session-clock" title={t("活動已進行時間")}><Clock3 size={15}/><span>{elapsed}</span></div>
           <div className="toolbar-actions">
             <button className={`tool-button ${settingsOpen ? "selected" : ""}`} aria-label={t("進階設定")} aria-pressed={settingsOpen} onClick={() => setSettingsOpen(!settingsOpen)}><Settings2 size={17}/></button>
@@ -237,7 +262,14 @@ export function Studio() {
               <div className="agent-visual"><span className="agent-heading">Translation Agent</span><div className={`agent-orb ${live && !muted ? "active" : ""}`}><div className="agent-glow"/><AudioLines size={34} strokeWidth={1.2}/></div><div className="agent-wave" aria-label={t("麥克風音量")}>{Array.from({ length: 16 }, (_, i) => <i key={i} className={live && !muted && level * 26 > i ? "lit" : ""} style={{ height: `${5 + (i % 5) * 3}px` }}/>)}</div><span className="agent-caption">{live ? muted ? t("麥克風已靜音") : t("正在聆聽與翻譯") : t("等待音訊輸入")}</span></div>
               <div className="device-controls"><div className="control-label-row"><span>{audioSource === "computer" ? "COMPUTER AUDIO" : "MICROPHONE"}</span><button className={`mic-toggle ${muted ? "muted" : ""}`} disabled={!connected} aria-label={muted ? t("恢復麥克風") : t("靜音麥克風")} onClick={() => void toggleMicrophone()}>{muted ? <MicOff size={18}/> : <Mic size={18}/>}</button></div><div className="audio-source-select"><Mic size={14}/><select aria-label={t("音訊來源")} value={audioSource} disabled={!!busy || connected} onChange={(e) => setAudioSource(e.target.value as "microphone" | "computer")}><option value="microphone">{t("麥克風")}</option><option value="computer">{t("電腦／分頁音訊")}</option></select><ChevronDown size={13}/></div>{audioSource === "microphone" ? <div className="device-select"><Mic size={14}/><select aria-label={t("麥克風裝置")} value={microphoneId} disabled={!!busy || connected} onChange={(e) => setMicrophoneId(e.target.value)}><option value="">{t("系統預設麥克風")}</option>{devices.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("麥克風裝置")}</option>)}</select><button className="device-refresh" disabled={!!busy || connected} aria-label={t("重新整理麥克風裝置")} onClick={() => { void microphones().then(setDevices).catch(() => setError("無法讀取麥克風裝置，請確認瀏覽器權限。")); }}><RotateCcw size={13}/></button></div> : <p className="audio-source-help">{t("開始後選擇播放音訊的分頁並勾選分享音訊。系統／OBS 音訊支援依瀏覽器與作業系統而定。")}</p>}<div className="audio-meter"><span>INPUT LEVEL</span><div>{Array.from({ length: 25 }, (_, i) => <i key={i} className={live && !muted && level * 35 > i ? "lit" : ""}/>)}</div></div></div>
               <div className="agent-settings"><label>{t("活動名稱")}<input value={eventTitle} onChange={(e) => setTitle(e.target.value)} maxLength={80} disabled={!!room || !!busy} placeholder={t("輸入活動名稱")}/></label><label>{t("翻譯方向")}<div className="select-wrap"><Languages size={15}/><select aria-label={t("翻譯方向")} value={direction} onChange={(e) => setDirection(e.target.value as Direction)} disabled={!!room || !!busy}><option value="zh-en">{t("繁體中文 → English")}</option><option value="en-zh">{t("English → 繁體中文")}</option></select><ChevronDown size={13}/></div></label><div className="mode-info"><span><Subtitles size={14}/>{t("雙語字幕")}</span><span className="off-badge">TTS OFF</span></div>{setup?.requiresAccessCode && !room && <label>{t("展示控制碼")}<input type="password" autoComplete="off" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} placeholder={t("輸入展示控制碼")}/></label>}</div>
-              {settingsOpen && <div className="advanced-settings"><span className="section-label">SESSION DETAILS</span><dl><div><dt>Connection</dt><dd>{t(connection)}</dd></div><div><dt>Host UID</dt><dd>{room?.session.hostUid || "—"}</dd></div><div><dt>Agent UID</dt><dd>{room?.session.agentUid || "—"}</dd></div><div><dt>Agent role</dt><dd>stt</dd></div><div><dt>Transport</dt><dd>RTC + RTM</dd></div></dl>{room && <button className="secondary-button" onClick={() => void inspectAgent()} disabled={!!busy}><Radio size={13}/>{t("查詢服務狀態")}</button>}</div>}
+              {settingsOpen && <div className="advanced-settings"><span className="section-label">SESSION DETAILS</span><dl><div><dt>Connection</dt><dd>{t(connection)}</dd></div><div><dt>Host UID</dt><dd>{room?.session.hostUid || "—"}</dd></div><div><dt>Agent UID</dt><dd>{room?.session.agentUid || "—"}</dd></div><div><dt>Agent role</dt><dd>stt</dd></div><div><dt>Transport</dt><dd>RTC + RTM</dd></div></dl>{room && <button className="secondary-button" onClick={() => void inspectAgent()} disabled={!!busy}><Radio size={13}/>{t("查詢服務狀態")}</button>}
+                {room?.session.status === "UNCERTAIN" && <form onSubmit={event => { event.preventDefault(); void recoverAgent(); }}>
+                  <label>{t("從 Agora 服務後台找到的 Agent ID")}
+                    <input value={recoveryAgentId} onChange={event => setRecoveryAgentId(event.target.value)} maxLength={128} required/>
+                  </label>
+                  <button className="secondary-button" disabled={!!busy || !recoveryAgentId.trim()}>{t("核對並停止 Agent")}</button>
+                </form>}
+              </div>}
               <div className="agent-bottom"><ShieldCheck size={13}/><span>{t("不錄音・不錄影・中文繁體呈現")}</span></div>
             </section>
           </aside>

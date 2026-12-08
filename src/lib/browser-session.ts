@@ -35,6 +35,7 @@ export class BrowserSession {
   private microphone?: ILocalAudioTrack;
   private closed = false;
   private buffer: TranscriptBuffer;
+  private captionTimer?: ReturnType<typeof setTimeout>;
   private renewing?: Promise<void>;
   private renewalTimer?: ReturnType<typeof setTimeout>;
   private expiresAt: number;
@@ -111,6 +112,18 @@ export class BrowserSession {
   }
   private assertOpen() { if (this.closed) throw new Error("連線已取消。"); }
 
+  private scheduleCaptionExpiry() {
+    clearTimeout(this.captionTimer);
+    const next = this.buffer.nextExpiration();
+    if (this.closed || next === null) return;
+    this.captionTimer = setTimeout(() => {
+      if (this.closed) return;
+      const captions = this.buffer.expire();
+      if (captions) this.options.onCaptions(captions);
+      this.scheduleCaptionExpiry();
+    }, Math.max(0, next - Date.now()));
+  }
+
   async connect() {
     try {
       const inputTrack = this.options.inputStream?.getAudioTracks()[0];
@@ -127,7 +140,10 @@ export class BrowserSession {
       const messageListener = (event: import("agora-rtm").RTMEvents.MessageEvent) => {
         if (this.closed || event.channelName !== session.channel || event.publisher !== String(session.agentUid)) return;
         const captions = this.buffer.accept(event.publisher, event.message);
-        if (captions) this.options.onCaptions(captions);
+        if (captions) {
+          this.options.onCaptions(captions);
+          this.scheduleCaptionExpiry();
+        }
       };
       const linkListener = (event: import("agora-rtm").RTMEvents.LinkStateEvent) => {
         if (this.closed) return;
@@ -180,6 +196,7 @@ export class BrowserSession {
       }
       this.options.onConnection("已連線");
       this.scheduleRenewal();
+      this.scheduleCaptionExpiry();
       const checkExpiry = () => { if (!this.closed && this.expiresAt - Date.now() <= 120000) this.requestRenewal(); };
       document.addEventListener("visibilitychange", checkExpiry);
       window.addEventListener("online", checkExpiry);
@@ -195,6 +212,7 @@ export class BrowserSession {
   stats() { return this.buffer.stats(); }
   async close() {
     this.closed = true;
+    clearTimeout(this.captionTimer);
     clearTimeout(this.renewalTimer);
     clearTimeout(this.recoveryTimer);
     this.microphone?.stop(); this.microphone?.close(); this.microphone = undefined;

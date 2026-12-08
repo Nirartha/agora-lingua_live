@@ -28,6 +28,23 @@ function find(state: State, id: string) {
 function available(session: Session) {
   if (session.expiresAt !== null && session.expiresAt <= Date.now()) throw new AppError(410, "EXPIRED", "活動已到期，請建立新活動。");
 }
+const AGENT_CHECK_INTERVAL = 30_000;
+// A start request can occupy its transaction until the 90-second store lease expires.
+const STALE_START_AFTER = 90_000;
+function agentEnded(status: string) {
+  return ["STOPPED", "STOP", "TERMINATED"].includes(status);
+}
+function finishEvent(session: Session, now: number, error: string | null = null) {
+  session.status = "STOPPED";
+  session.agentId = null;
+  session.runUntil = null;
+  session.error = error;
+  session.stoppedAt = now;
+  session.expiresAt = now + 24 * 3600000;
+}
+function staleStart(session: Session, now: number) {
+  return session.status === "STARTING" && now >= (session.attemptStartedAt ?? session.createdAt) + STALE_START_AFTER;
+}
 function nextUid(session?: Session) {
   const used = new Set(session ? [session.hostUid, session.agentUid, ...Object.values(session.viewers).map((v) => v.uid)] : []);
   let uid = randomInt(10000, 2000000000);
@@ -35,7 +52,7 @@ function nextUid(session?: Session) {
   return uid;
 }
 export class SessionService {
-  constructor(private database: Store, private agora: AgoraService) {}
+  constructor(private database: Store, private agora: AgoraService, private now = Date.now) {}
 
   async create(title: string, direction: Direction) {
     return this.database.transaction(async (state) => {
@@ -57,7 +74,50 @@ export class SessionService {
     });
   }
 
-  async get(id: string) { return publicSession(find(await this.database.read(), id)); }
+  async get(id: string) {
+    const session = find(await this.database.read(), id);
+    const now = this.now();
+    const due = (value: Session) => value.status === "RUNNING" && value.agentId &&
+      now >= (value.nextAgentCheckAt ?? 0);
+    if (!due(session) && !staleStart(session, now)) return publicSession(session);
+
+    // Reserve a check in the shared store, so simultaneous viewer polls issue
+    // one Agora request. Release the store lock before making that request.
+    try {
+      const reserved = await this.database.transaction(async state => {
+        const current = find(state, id);
+        let agentId: string | null = null;
+        if (staleStart(current, now)) {
+          current.status = "UNCERTAIN";
+          current.error = "啟動狀態待核對，請先查詢服務。";
+        } else if (due(current)) {
+          current.nextAgentCheckAt = now + AGENT_CHECK_INTERVAL;
+          agentId = current.agentId;
+        }
+        return { session: publicSession(current), agentId, generation: current.generation };
+      });
+      if (!reserved.agentId) return reserved.session;
+
+      const remote = await this.agora.query(reserved.agentId);
+      if (!agentEnded(remote.status)) return this.readPublic(id);
+
+      return await this.database.transaction(async state => {
+        const current = find(state, id);
+        if (current.status === "RUNNING" && current.agentId === reserved.agentId &&
+            current.generation === reserved.generation) {
+          finishEvent(current, this.now(), "翻譯服務已中斷。");
+        }
+        return publicSession(current);
+      });
+    } catch {
+      // Query failures and concurrent writes keep the last confirmed status.
+      return this.readPublic(id);
+    }
+  }
+
+  private async readPublic(id: string) {
+    return publicSession(find(await this.database.read(), id));
+  }
 
   async credentials(id: string, key: string, role: "host" | "viewer") {
     const allocation = await this.database.transaction(async (state) => {
@@ -85,9 +145,8 @@ export class SessionService {
         // A restored browser can outlive an Agent that was reclaimed while away.
         if (!session.agentId) return new AppError(409, "UNRESOLVED_AGENT", "活動的 Agent 狀態不完整，請先核對服務。");
         const remote = await this.agora.query(session.agentId);
-        if (["STOPPED", "STOP", "TERMINATED"].includes(remote.status)) {
-          session.status = "STOPPED"; session.agentId = null; session.runUntil = null;
-          session.stoppedAt = Date.now(); session.expiresAt = Date.now() + 24 * 3600000;
+        if (agentEnded(remote.status)) {
+          finishEvent(session, this.now(), "翻譯服務已中斷。");
           return new AppError(409, "AGENT_ENDED", "翻譯服務已結束，請建立新活動。");
         }
         if (remote.status !== "RUNNING") return new AppError(409, "AGENT_NOT_READY", "翻譯服務尚未就緒，請查詢狀態後再連線。");
@@ -96,14 +155,15 @@ export class SessionService {
       if (session.agentId || ["STARTING", "STOPPING", "UNCERTAIN", "STOPPED"].includes(session.status)) {
         throw new AppError(409, "NOT_STARTABLE", "請先確認或停止既有翻譯。已結束的活動需重新建立。");
       }
-      session.status = "STARTING"; session.attemptId = randomUUID(); session.error = null;
+      session.status = "STARTING"; session.attemptId = randomUUID(); session.attemptStartedAt = this.now(); session.error = null;
       await checkpoint(); // Journal before calling an external service.
       try {
         const joined = await this.agora.join(session);
         session.agentId = joined.agentId;
         session.status = "RUNNING";
         session.generation += 1;
-        session.startedAt = Date.now();
+        session.startedAt = this.now();
+        session.nextAgentCheckAt = session.startedAt + AGENT_CHECK_INTERVAL;
         // No application-imposed runtime limit. Only explicit stop / service
         // lifecycle ends a running activity; draft expiry is no longer relevant.
         session.runUntil = null;
@@ -136,8 +196,7 @@ export class SessionService {
           session.error = failure.message; return failure;
         }
       }
-      session.agentId = null; session.runUntil = null; session.status = "STOPPED"; session.error = null;
-      session.stoppedAt = Date.now(); session.expiresAt = Date.now() + 24 * 3600000;
+      finishEvent(session, this.now());
       return publicSession(session);
     });
     if (result instanceof AppError) throw result;
@@ -147,19 +206,51 @@ export class SessionService {
   async query(id: string, key: string) {
     const session = find(await this.database.read(), id); host(session, key);
     const remote = session.agentId ? await this.agora.query(session.agentId) : { status: "NO_KNOWN_AGENT" };
-    if (["STOPPED", "STOP", "TERMINATED"].includes(remote.status)) {
+    if (agentEnded(remote.status)) {
       return this.database.transaction(async (state) => {
         const fresh = find(state, id);
-        if (fresh.agentId === session.agentId) { fresh.agentId = null; fresh.status = "STOPPED"; fresh.runUntil = null; fresh.error = null; fresh.stoppedAt = Date.now(); fresh.expiresAt = Date.now() + 24 * 3600000; }
-        return { session: publicSession(fresh), remoteStatus: remote.status };
+        if (fresh.agentId === session.agentId) finishEvent(fresh, this.now(), fresh.status === "RUNNING" ? "翻譯服務已中斷。" : null);
+        return { session: publicSession(fresh), remoteStatus: remote.status, recovery: undefined };
       });
     }
-    return { session: publicSession(session), remoteStatus: remote.status };
+    const recovery = session.status === "UNCERTAIN" && !session.agentId && session.attemptId
+      ? { requestId: session.attemptId, name: `captions-${session.id}-${session.attemptId.slice(0, 8)}` }
+      : undefined;
+    return { session: publicSession(session), remoteStatus: remote.status, recovery };
+  }
+
+  async recover(id: string, key: string, agentId: string) {
+    const pending = find(await this.database.read(), id);
+    host(pending, key);
+    if (pending.status !== "UNCERTAIN" || pending.agentId) {
+      throw new AppError(409, "NOT_RECOVERABLE", "只有啟動結果待確認且缺少 Agent ID 的活動可以復原。");
+    }
+    const remote = await this.agora.query(agentId);
+    if (remote.agentId !== agentId || remote.channel !== pending.channel || remote.rtcUid !== String(pending.agentUid)) {
+      throw new AppError(409, "AGENT_MISMATCH", "無法驗證這個 Agent ID 屬於此活動。");
+    }
+    const recovered = await this.database.transaction(async state => {
+      const current = find(state, id);
+      if (current.status !== "UNCERTAIN" || current.agentId || current.attemptId !== pending.attemptId) {
+        throw new AppError(409, "NOT_RECOVERABLE", "只有啟動結果待確認且缺少 Agent ID 的活動可以復原。");
+      }
+      if (agentEnded(remote.status)) {
+        finishEvent(current, this.now());
+      } else {
+        // Persist the verified identity before stop so cleanup can retry a failure.
+        current.agentId = agentId;
+        current.status = "STOPPING";
+      }
+      return publicSession(current);
+    });
+    return recovered.status === "STOPPED" ? recovered : this.stop(id, key);
   }
 
   async cleanup() {
     const state = await this.database.read();
-    const due = Object.values(state.sessions).filter((s) => s.status !== "STOPPED" && s.status !== "RUNNING" && (s.status === "STOPPING" || s.expiresAt !== null && s.expiresAt <= Date.now()));
+    const due = Object.values(state.sessions).filter((s) => s.status !== "STOPPED" && s.status !== "RUNNING" &&
+      (s.agentId || !["STARTING", "UNCERTAIN"].includes(s.status)) &&
+      (s.status === "STOPPING" || s.expiresAt !== null && s.expiresAt <= this.now()));
     const results = [];
     // Bound each invocation; retain records for the next cleanup invocation on failure.
     for (const session of due.slice(0, 3)) {

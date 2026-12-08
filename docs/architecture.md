@@ -50,7 +50,7 @@ sequenceDiagram
 
 Our application routes are `POST /api/events`, `GET /api/events/{id}`, `POST /api/events/{id}/tokens`, `start`, `stop`, `agent`, and protected `POST /api/cleanup`.
 
-The V2V adapter uses `POST join`, `GET agents/{agentId}`, and `POST agents/{agentId}/leave` under the configured project service contract. These are short control requests. Host and viewer poll **our event state** every five seconds; that poll is not an Agora Agent query.
+The V2V adapter uses `POST join`, `GET agents/{agentId}`, and `POST agents/{agentId}/leave` under the configured project service contract. These are short control requests. Host and viewer poll our event endpoint every five seconds. For a running event the backend shares one Agora status check per event every 30 seconds while requests continue. If Agora confirms the Agent ended, the event closes and the viewer sees that translation was interrupted. Transient query errors keep the last confirmed state.
 
 RTC/RTM SDK connections carry real-time data directly. Vercel does not host a persistent WebSocket broadcast server or relay every audio frame/caption. The optional local audience gateway serves pages/status/viewer tokens only; it denies host controls, server settings and source maps.
 
@@ -77,7 +77,8 @@ The website never receives an App Certificate. Secrets belong in the builder env
 - `REDIS_KEY_PREFIX` isolates independent deployments. Use a distinct prefix/database for Preview and Production.
 - A shared browser RTM client serializes login, recovery, renewal and logout. Transient SDK reconnect states do not trigger extra application logins.
 - A source reselection in the same event/Agent generation reuses its transcript buffer. Old close/recovery callbacks cannot log out or mark a new transport connected.
-- Agent join timeout is recorded as uncertain to prevent duplicate creation. An unresolved Agent requires inspection; the app does not falsely claim that it stopped.
+- Join timeouts stay in an unconfirmed state to avoid duplicate creation. A STARTING journal left by an interrupted request becomes unconfirmed after 90 seconds and when the store lock is available.
+- To recover an unconfirmed start, open Advanced settings and select Check service status to get the Agent name and request ID. Locate the Agent ID in the Agora service console, then use Verify and stop Agent. The backend checks the returned Agent ID, channel and RTC UID before it can stop the Agent. A verified ID is saved before stopping so cleanup can retry a failed stop. The V2V API requires an Agent ID for lookup and stop. If the ID cannot be found, the result remains unconfirmed.
 
 ## Media and transcript lifecycle
 
@@ -85,7 +86,7 @@ Browser display capture requires explicit user selection. A display video track 
 
 When sharing ends, the host can choose another source and reconnect. The event remains available, but the external Agent's idle policy may reclaim it; reconnect checks the Agent instead of silently creating a duplicate. Existing captions and local archive are preserved.
 
-The transcript buffer coalesces revised turn snapshots into sentences, retains up to 100 rendered rows and uses increasing sequence numbers. Mobile displays five recent completed pairs plus the current interim sentence. Manual readback freezes that small window until following resumes. Host IndexedDB keeps full received text independently of the rendered window. Missing/offline messages cannot be guaranteed to replay.
+The transcript buffer coalesces revised turn snapshots into sentences, retains up to 100 rendered rows and uses increasing sequence numbers. Mobile displays up to five previous pairs plus the current interim sentence. A finalized source sentence can close grouping while its translation is pending. Rows still pending after 15 seconds without updates or 30 seconds overall keep their text and show a missing-translation marker when needed. Late translations update the original row while its turn remains in the 100-row buffer. Manual readback freezes that small window until following resumes. Host IndexedDB keeps full received text independently of the rendered window. Missing/offline messages cannot be guaranteed to replay.
 
 ## Extension boundaries
 

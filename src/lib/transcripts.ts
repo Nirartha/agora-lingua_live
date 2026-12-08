@@ -8,20 +8,32 @@ export interface Caption {
   originalLanguage: string;
   language: string;
   final: boolean;
+  /** A closed row that is still missing some or all of its final translation. */
+  translationIncomplete?: boolean;
   receivedAt: number;
   sequence?: number;
 }
 type Fragment = { count: number; parts: Map<number, string>; created: number; size: number };
+const CAPTION_IDLE_TIMEOUT = 15_000;
+const CAPTION_MAX_PENDING = 30_000;
 const SENTENCE_END = /(?:[。！？!?；;]|\.{1,3}|…+)["'”’」』】》）)]*$/u;
 function sentenceComplete(value: string) { return SENTENCE_END.test(value.trim()); }
 interface Segment {
   asr: string;
+  asrFinal: boolean;
   // The transcript attached to a translation is authoritative for this segment.
   translatedSource?: string;
   translation: string;
   translationFinal: boolean;
   originalLanguage: string;
   language: string;
+}
+function endsSentence(segment: Segment) {
+  return (segment.asrFinal || segment.translationFinal) &&
+    sentenceComplete(segment.translatedSource || segment.asr || segment.translation);
+}
+function hasFullTranslation(parts: Iterable<Segment>) {
+  return Array.from(parts).every(part => part.translationFinal && !!part.translation);
 }
 function joinSegments(values: string[]) {
   return values.filter(Boolean).reduce((previous, incoming) => {
@@ -37,12 +49,32 @@ export class TranscriptBuffer {
   private activeBySpeaker = new Map<string, string>();
   private turnToCaption = new Map<string, string>();
   private segments = new Map<string, Map<string, Segment>>();
+  private deadlines = new Map<string, number>();
   private nextSequence = 1;
   private diagnostics = { messages: 0, incomplete: 0, invalid: 0, duplicates: 0 };
   constructor(private now: () => number = Date.now) {}
-  reset() { this.fragments.clear(); this.captions.clear(); this.completed.clear(); this.activeBySpeaker.clear(); this.turnToCaption.clear(); this.segments.clear(); this.nextSequence = 1; }
+  reset() { this.fragments.clear(); this.captions.clear(); this.completed.clear(); this.activeBySpeaker.clear(); this.turnToCaption.clear(); this.segments.clear(); this.deadlines.clear(); this.nextSequence = 1; }
   stats() { return { ...this.diagnostics, pending: this.fragments.size }; }
   items() { return [...this.captions.values()].slice(-100); }
+
+  nextExpiration() {
+    return this.deadlines.size ? Math.min(...this.deadlines.values()) : null;
+  }
+
+  expire(time = this.now()): Caption[] | null {
+    let changed = false;
+    for (const [id, deadline] of this.deadlines) {
+      if (time < deadline) continue;
+      this.deadlines.delete(id);
+      const caption = this.captions.get(id)!;
+      this.captions.set(id, {
+        ...caption, final: true,
+        translationIncomplete: !hasFullTranslation(this.segments.get(id)!.values()),
+      });
+      changed = true;
+    }
+    return changed ? this.items() : null;
+  }
 
   accept(publisher: string, raw: string | Uint8Array): Caption[] | null {
     try {
@@ -89,13 +121,19 @@ export class TranscriptBuffer {
       // that is present on translation, so optional metadata cannot be the pair key.
       const speakerKey = `${publisher}:${data.stream_id}`;
       const turnKey = `${speakerKey}:${data.turn_id}`;
+      this.expire(time);
       const mappedId = this.turnToCaption.get(turnKey);
       const activeId = this.activeBySpeaker.get(speakerKey);
-      const id = mappedId || (activeId && !this.captions.get(activeId)?.final ? activeId : turnKey);
+      const activeParts = activeId && this.segments.get(activeId);
+      const tail = activeParts ? Array.from(activeParts.values()).at(-1) : undefined;
+      // A sentence boundary closes grouping independently of translation delivery.
+      // Retain the old turn mapping so delayed translations still fill that row.
+      const joinsActive = activeId && !this.captions.get(activeId)?.final && tail && !endsSentence(tail);
+      const id = mappedId || (joinsActive ? activeId : turnKey);
       this.turnToCaption.set(turnKey, id);
       const parts = this.segments.get(id) ?? new Map<string, Segment>();
       const segment: Segment = parts.get(turnKey) ?? {
-        asr: "", translation: "", translationFinal: false, originalLanguage: "", language: "",
+        asr: "", asrFinal: false, translation: "", translationFinal: false, originalLanguage: "", language: "",
       };
       if (data.object === "user.translation") {
         if (!segment.translationFinal || data.final) {
@@ -108,8 +146,9 @@ export class TranscriptBuffer {
           segment.originalLanguage = typeof data.transcript_language === "string" ? data.transcript_language : segment.originalLanguage;
           segment.translationFinal = data.final;
         }
-      } else if (!segment.translationFinal) {
+      } else if (!segment.translationFinal && (!segment.asrFinal || data.final)) {
         segment.asr = traditionalChinese(data.text.trim());
+        segment.asrFinal = data.final;
         segment.originalLanguage = typeof data.language === "string" ? data.language : segment.originalLanguage;
       }
       parts.set(turnKey, segment);
@@ -117,6 +156,7 @@ export class TranscriptBuffer {
       const ordered = [...parts.values()];
       const last = ordered.at(-1)!;
       const previous = this.captions.get(id);
+      const final = !!previous?.final || hasFullTranslation(ordered) && endsSentence(last);
       const item: Caption = {
         id, speaker: String(data.stream_id),
         original: joinSegments(ordered.map((part) => part.translatedSource ?? part.asr)),
@@ -124,19 +164,25 @@ export class TranscriptBuffer {
         originalLanguage: last.originalLanguage, language: last.language,
         // ASR final is not translation final. A completed row stays closed when
         // late corrections arrive, and cannot clear a newer active sentence.
-        final: previous?.final || ordered.every((part) => part.translationFinal) && sentenceComplete(last.translatedSource || last.asr || last.translation),
+        final,
+        ...(final && !hasFullTranslation(ordered) ? { translationIncomplete: true } : {}),
         receivedAt: previous?.receivedAt ?? time,
         sequence: previous?.sequence ?? this.nextSequence++,
       };
       this.captions.set(id, item);
       if (item.final) {
+        this.deadlines.delete(id);
         if (this.activeBySpeaker.get(speakerKey) === id) this.activeBySpeaker.delete(speakerKey);
-      } else if (!mappedId || !activeId || activeId === id) this.activeBySpeaker.set(speakerKey, id);
+      } else {
+        this.deadlines.set(id, Math.min(time + CAPTION_IDLE_TIMEOUT, item.receivedAt + CAPTION_MAX_PENDING));
+        if (!mappedId || activeId === id) this.activeBySpeaker.set(speakerKey, id);
+      }
       if (this.captions.size > 100) {
         const oldest = this.captions.keys().next().value!;
         this.captions.delete(oldest);
         for (const key of this.segments.get(oldest)?.keys() ?? []) this.turnToCaption.delete(key);
         this.segments.delete(oldest);
+        this.deadlines.delete(oldest);
         for (const [speaker, caption] of this.activeBySpeaker) if (caption === oldest) this.activeBySpeaker.delete(speaker);
       }
       return this.items();

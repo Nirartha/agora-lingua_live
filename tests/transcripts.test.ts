@@ -125,3 +125,38 @@ test("stale incomplete fragments expire and caption count is bounded", () => {
   assert.equal(buffer.items().at(-1)!.sequence,106);
   buffer.reset(); assert.equal(buffer.items().length, 0);
 });
+
+test("a missing translation cannot merge later sentences and a delayed final fills the original row", () => {
+  let now = 1000;
+  const buffer = new TranscriptBuffer(() => now);
+  const send = (turn_id: number, object: string, text: string, transcript_text?: string) =>
+    buffer.accept("9001", JSON.stringify(message(object, { turn_id, text, transcript_text })));
+  const original = send(1, "user.transcription", "第一句。")![0];
+  send(2, "user.translation", "Second sentence.", "第二句。");
+  send(3, "user.translation", "Third sentence.", "第三句。");
+  assert.deepEqual(buffer.items().map(item => item.final), [false, true, true]);
+  assert.equal(buffer.expire(15999), null);
+  now = 16000;
+  assert.equal(buffer.expire()![0].translationIncomplete, true);
+  assert.equal(buffer.nextExpiration(), null);
+  now += 3000;
+  const repaired = send(1, "user.translation", "First sentence.", "第一句。")!;
+  assert.deepEqual(repaired.map(item => item.translation), ["First sentence.", "Second sentence.", "Third sentence."]);
+  assert.equal(repaired[0].translationIncomplete, undefined);
+  assert.equal(repaired[0].id, original.id);
+  assert.equal(repaired[0].receivedAt, original.receivedAt);
+  assert.equal(repaired[0].sequence, original.sequence);
+});
+
+test("an unpunctuated original expires even while receiving revisions", () => {
+  let now = 0;
+  const buffer = new TranscriptBuffer(() => now);
+  const send = (turn_id: number, text: string) =>
+    buffer.accept("9001", JSON.stringify(message("user.transcription", { turn_id, text, final: false })));
+  for (now = 0; now < 30000; now += 10000) send(1, "仍然沒有標點");
+  assert.equal(buffer.nextExpiration(), 30000);
+  const expired = buffer.expire()![0];
+  assert.equal(expired.original, "仍然沒有標點");
+  assert.equal(expired.translationIncomplete, true);
+  assert.equal(send(2, "新的一句")!.length, 2);
+});

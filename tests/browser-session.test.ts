@@ -86,3 +86,21 @@ test("closing during initial login immediately releases all raw display-capture 
   gate.resolve();await assert.rejects(connecting,/取消/);await closing;
   assert.equal(f.calls.includes('subscribe'),false);
 });
+
+test("a caption closes and updates the browser even if no more RTM messages arrive", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const f = fixture();
+  const snapshots: ReturnType<TranscriptBuffer["items"]>[] = [];
+  const connection = new BrowserSession({ ...f.options, onCaptions: items => snapshots.push(items) }, f.sdk);
+  await connection.connect();
+  try {
+    f.emit("message", {
+      channelName: "channel", publisher: "22",
+      message: JSON.stringify({ object: "user.transcription", stream_id: 11, turn_id: 1, text: "第一句。", language: "zh-CN", final: true }),
+    });
+    assert.equal(snapshots.at(-1)![0].final, false);
+    t.mock.timers.tick(15000);
+    assert.equal(snapshots.at(-1)![0].translationIncomplete, true);
+    assert.equal(snapshots.at(-1)![0].original, "第一句。");
+  } finally { await connection.close(); }
+});

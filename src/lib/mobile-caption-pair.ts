@@ -4,6 +4,6 @@ import type { Caption } from "./transcripts";
 export function mobileCaptionWindow(items: Caption[], limit = 5) {
   const latest = items.at(-1);
   const pending = latest && !latest.final ? latest : undefined;
-  const completed = items.filter((item) => item.final).slice(-limit);
-  return { completed, pending };
+  const recent = pending ? items.slice(0, -1).slice(-limit) : items.slice(-limit);
+  return { recent, pending };
 }

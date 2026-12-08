@@ -10,6 +10,13 @@ export function resolveLocale(query: string | null, saved: string | null): Local
 
 export type Params = Record<string, string | number>;
 export const EN: Record<string, string> = {
+  "翻譯服務已中斷。": "Translation service was interrupted.",
+  "只有啟動結果待確認且缺少 Agent ID 的活動可以復原。": "Recovery is available for an unconfirmed start with no recorded Agent ID.",
+  "無法驗證這個 Agent ID 屬於此活動。": "Could not verify that this Agent ID belongs to this event.",
+  "請輸入有效的 Agent ID。": "Enter a valid Agent ID.",
+  "請在 Agora 服務後台以 {name} 或 Request ID {requestId} 查找 Agent。": "Look up the Agent in the Agora service console by name {name} or Request ID {requestId}.",
+  "從 Agora 服務後台找到的 Agent ID": "Agent ID from the Agora service console",
+  "核對並停止 Agent": "Verify and stop Agent",
   "文件": "Document", "水平溢出": "Horizontal overflow", "主區域": "Main (client/scroll)", "字幕區": "Captions (client/scroll)", "安全區內距": "Safe padding",
   "Agora 即時翻譯工作室": "Agora Live Translation Studio",
   "觀眾字幕": "Audience captions", "尚未建立": "Not created", "顯示工具": "Display tools",
@@ -147,9 +154,10 @@ export function localizedEventTitle(title: string, locale: Locale) {
 }
 
 /** Caption placeholders follow the pane language, independently of UI locale. */
-export function captionHint(language: string, state: "waiting" | "recognizing" | "translating" | "updating") {
+export function captionHint(language: string, state: "waiting" | "recognizing" | "translating" | "updating" | "incomplete") {
   const english = language.startsWith("en");
   return {
+    incomplete: english ? "[Translation incomplete]" : "［譯文缺漏］",
     waiting: english ? "Waiting for the next speaker" : "等候下一句發言",
     recognizing: english ? "Recognizing…" : "辨識中…",
     translating: english ? "Translating, please wait" : "翻譯中，請稍候",
