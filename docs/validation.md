@@ -14,7 +14,7 @@ This release distinguishes code checks from live-service results. 本文件區�
 - UI translations, caption-language placeholders, default/custom event titles, mobile window selection and viewport fallback calculations.
 - Audience-only tunnel route boundaries, denied host controls and same-origin request checks.
 
-Release preparation results: **59 automated tests passed**, TypeScript checks passed, and the production build completed. The generated source package contains no real service credentials or local runtime state. The public copy also passed a clean npm install (npm audit: zero reported vulnerabilities), all 59 tests, type checking and `VERCEL=1 npm run build` without `.env.local`. This validates packaging/build boundaries, not live cloud credentials or Upstash connectivity.
+Release preparation results: **68 automated tests passed**, TypeScript checks passed, and the production build completed. The generated source package contains no real service credentials or local runtime state. The public copy also passed a clean npm install (npm audit: zero reported vulnerabilities), all 68 tests, type checking and `VERCEL=1 npm run build` without `.env.local`. This validates packaging/build boundaries, not live cloud credentials or Upstash connectivity.
 
 手機合成資料驗證：上滑後保留第 3–7 組；收到第 8 組時仍維持原閱讀內容與 scrollTop=0。按 Back to latest 才切至第 4–8 組並恢復跟隨。此驗證沒有連線 Agora 或擷取音訊。
 
