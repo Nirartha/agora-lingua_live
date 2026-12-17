@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { captionHint, localizedEventTitle, localizedUrl, resolveLocale, translate } from "../src/lib/i18n";
+import { captionHint, defaultDirection, directionOptions, localizedEventTitle, localizedUrl, resolveLocale, translate } from "../src/lib/i18n";
 
 test("first visitors use English while URL and saved language choices keep precedence", () => {
   assert.equal(resolveLocale(null, null), "en");
@@ -9,6 +9,13 @@ test("first visitors use English while URL and saved language choices keep prece
   assert.equal(resolveLocale("unsupported", "zh-TW"), "zh-TW");
   assert.equal(resolveLocale("en", "zh-TW"), "en");
   assert.equal(resolveLocale("zh-TW", "en"), "zh-TW");
+});
+
+test("default direction and option order follow the selected UI language", () => {
+  assert.equal(defaultDirection("en"), "en-zh");
+  assert.equal(defaultDirection("zh-TW"), "zh-en");
+  assert.deepEqual(directionOptions("en"), ["en-zh", "zh-en"]);
+  assert.deepEqual(directionOptions("zh-TW"), ["zh-en", "en-zh"]);
 });
 
 test("saved built-in event titles follow UI language in both directions without rewriting custom names", () => {

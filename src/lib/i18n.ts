@@ -7,6 +7,10 @@ export function defaultDirection(locale: Locale): Direction {
   return locale === "en" ? "en-zh" : "zh-en";
 }
 
+export function directionOptions(locale: Locale): Direction[] {
+  return defaultDirection(locale) === "en-zh" ? ["en-zh", "zh-en"] : ["zh-en", "en-zh"];
+}
+
 /** An explicit URL wins, then the saved preference, then the first-visit default. */
 export function resolveLocale(query: string | null, saved: string | null): Locale {
   if (query === "en" || query === "zh-TW") return query;
