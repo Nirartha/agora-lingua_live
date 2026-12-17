@@ -1,5 +1,11 @@
+import type { Direction } from "./contracts";
+
 export type Locale = "zh-TW" | "en";
 export const DEFAULT_LOCALE: Locale = "en";
+
+export function defaultDirection(locale: Locale): Direction {
+  return locale === "en" ? "en-zh" : "zh-en";
+}
 
 /** An explicit URL wins, then the saved preference, then the first-visit default. */
 export function resolveLocale(query: string | null, saved: string | null): Locale {

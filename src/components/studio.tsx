@@ -14,7 +14,7 @@ import { BrowserSession, captureComputerAudio, microphones } from "@/lib/browser
 import { STATUS_LABELS, type Direction, type PublicSession } from "@/lib/contracts";
 import { TranscriptBuffer, type Caption } from "@/lib/transcripts";
 import { sessionElapsed } from "@/lib/session-clock";
-import { localizedEventTitle, localizedUrl } from "@/lib/i18n";
+import { defaultDirection, localizedEventTitle, localizedUrl } from "@/lib/i18n";
 import { isPhoneShareUrl } from "@/lib/share-url";
 
 type Room = { session: PublicSession; hostKey: string; viewerUrl: string };
@@ -27,7 +27,7 @@ export function Studio() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
   const [title, setTitle] = useState<string | null>(null);
-  const [direction, setDirection] = useState<Direction>("zh-en");
+  const [direction, setDirection] = useState<Direction>(() => defaultDirection(locale));
   const [accessCode, setAccessCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -70,18 +70,21 @@ export function Studio() {
     mounted.current = true;
     refreshSetup();
     const sharingTimer = setInterval(refreshSetup, 10000);
+    let hasSavedRoom = false;
     try {
       const saved = sessionStorage.getItem(SAVED_ROOM);
       if (saved) {
         const value = JSON.parse(saved) as Room;
         if (value.session?.id && value.hostKey) {
+          hasSavedRoom = true;
           saveRoom(value);
           setTitle(value.session.title); setDirection(value.session.direction);
         }
       }
     } catch { sessionStorage.removeItem(SAVED_ROOM); }
+    if (!hasSavedRoom) setDirection(defaultDirection(locale));
     return () => { mounted.current = false; clearInterval(sharingTimer); void connectionRef.current?.close(); };
-  }, [refreshSetup, saveRoom]);
+  }, [refreshSetup, saveRoom, locale]);
 
   useEffect(() => {
     if (!room?.session.id) return;
