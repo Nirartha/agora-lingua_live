@@ -8,6 +8,7 @@ Links below identify reference material, not a claim that every vendor capabilit
 | --- | --- |
 | [Agora Web RTC quickstart](https://docs.agora.io/en/video-calling/get-started/get-started-sdk?platform=web) | Audio capture, join/publish lifecycle; 麥克風與 RTC 基本流程 |
 | [Agora RTC Web package](https://www.npmjs.com/package/agora-rtc-sdk-ng) | Installed SDK API/types; Web SDK 版本與接口 |
+| [Agora official website](https://www.agora.io/) | Blue Agora favicon used for the browser tab; 分頁使用的藍色 Agora 圖示 |
 | [Agora RTM package](https://www.npmjs.com/package/agora-rtm) | RTM login, subscription, token renewal and linkState; 字幕通道生命週期 |
 | [Agora public real-time translation overview](https://docs.agora.io/en/realtime-media/speech-to-text/build/start-transcribing-and-translating/translation) | Product concepts only; 公開翻譯概念，不能直接取代本實作的 V2V 契約 |
 | [Agora AccessToken2 Node.js builders](https://github.com/AgoraIO/Tools/tree/master/DynamicKey/AgoraDynamicKey/nodejs) | Token roles/services and signing reference; Token Builder 實作參考 |
