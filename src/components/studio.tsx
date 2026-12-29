@@ -26,6 +26,7 @@ export function Studio() {
   const archive = useHostArchive();
   const [setup, setSetup] = useState<Setup | null>(null);
   const [room, setRoom] = useState<Room | null>(null);
+  const [accessConfirmed, setAccessConfirmed] = useState(false);
   const [title, setTitle] = useState<string | null>(null);
   const [direction, setDirection] = useState<Direction>(() => defaultDirection(locale));
   const [accessCode, setAccessCode] = useState("");
@@ -77,6 +78,7 @@ export function Studio() {
         if (value.session?.id && value.hostKey) {
           hasSavedRoom = true;
           saveRoom(value);
+          setAccessConfirmed(true);
           setTitle(value.session.title); setDirection(value.session.direction);
         }
       }
@@ -86,7 +88,10 @@ export function Studio() {
   }, [refreshSetup, saveRoom, locale]);
 
   useEffect(() => {
-    if (!room?.session.id) return;
+    // Host status polling begins only after POST /api/events accepts the
+    // access code, or a previously authorized room is restored. Viewer pages
+    // keep their separate read-only polling because viewers have no code.
+    if (!room?.session.id || !accessConfirmed) return;
     let alive = true;
     const controller = new AbortController();
     let polling = false;
@@ -106,7 +111,7 @@ export function Studio() {
           await connectionRef.current?.close(); connectionRef.current = null;
           setConnected(false); setLevel(0); setConnection("活動已不存在");
           setError("這場活動已不存在或已被清理。請建立新活動。");
-          saveRoom(null);
+          saveRoom(null); setAccessConfirmed(false);
         }
       }
       finally { polling = false; }
@@ -115,7 +120,7 @@ export function Studio() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     void poll(); const timer = setInterval(poll, 5000);
     return () => { alive = false; controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", onVisibilityChange); };
-  }, [room?.session.id, saveRoom]);
+  }, [room?.session.id, saveRoom, accessConfirmed]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -140,6 +145,7 @@ export function Studio() {
       if (!current) {
         current = await api<Room>("/api/events", { method: "POST", body: { title: eventTitle, direction, accessCode } });
         saveRoom(current);
+        setAccessConfirmed(true);
       }
       const credentialsForRoom = async () => (await api<Grant>(`/api/events/${current!.session.id}/tokens`, { method: "POST", body: { role: "host" }, key: current!.hostKey })).credentials;
       const credentials = await credentialsForRoom();
@@ -229,7 +235,7 @@ export function Studio() {
     await connectionRef.current?.close(); connectionRef.current = null;
     try { await archive.flush(); }
     catch { setError("文字尚未保存成功，請先下載或重試保存，再建立新活動。"); return; }
-    saveRoom(null); captionBuffer.current = null; setCaptions([]); setConnected(false); setError(""); setConnection("尚未連線");
+    saveRoom(null); setAccessConfirmed(false); captionBuffer.current = null; setCaptions([]); setConnected(false); setError(""); setConnection("尚未連線");
     // RTM 2.3 retains constructor identity registrations even after logout.
     // New activity = new user identity, therefore start a fresh page SDK scope.
     window.location.assign(localizedUrl("/", locale));
