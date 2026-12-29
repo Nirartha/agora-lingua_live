@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Globe2, Languages, LoaderCircle, RotateCcw, ShieldCheck } from "lucide-react";
 import { Brand, Footer } from "./brand";
 import { Captions } from "./captions";
-import { api, type EventResult, type Grant } from "@/lib/client";
+import { ApiError, api, type EventResult, type Grant } from "@/lib/client";
 import { BrowserSession } from "@/lib/browser-session";
 import { DIRECTIONS, STATUS_LABELS, type PublicSession } from "@/lib/contracts";
 import type { Caption } from "@/lib/transcripts";
@@ -74,7 +74,17 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
           setConnection(data.session.error || "活動已結束");
           await transport?.close();
         }
-      } catch { /* Keep current captions during temporary status request failures. */ }
+      } catch (reason) {
+        if (alive && reason instanceof ApiError && reason.status === 404) {
+          eventEnded = true;
+          clearInterval(timer);
+          setSession(null);
+          setCaptions([]);
+          setConnection("活動已不存在");
+          setError("找不到這場活動，請確認分享網址。");
+          await transport?.close();
+        }
+      }
       finally { polling = false; }
     };
     void poll();

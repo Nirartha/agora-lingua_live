@@ -9,7 +9,7 @@ import { TranscriptStage } from "./transcript-stage";
 import { TranscriptDownloads } from "./transcript-downloads";
 import { useHostArchive } from "@/lib/use-host-archive";
 import { archiveId } from "@/lib/transcript-archive";
-import { api, type EventResult, type Grant } from "@/lib/client";
+import { ApiError, api, type EventResult, type Grant } from "@/lib/client";
 import { BrowserSession, captureComputerAudio, microphones } from "@/lib/browser-session";
 import { STATUS_LABELS, type Direction, type PublicSession } from "@/lib/contracts";
 import { TranscriptBuffer, type Caption } from "@/lib/transcripts";
@@ -101,7 +101,14 @@ export function Studio() {
         if (data.session.status === "STOPPED") {
           await connectionRef.current?.close(); connectionRef.current = null; setConnected(false); setLevel(0); setConnection(data.session.error || "活動已結束");
         }
-      } catch { /* A temporary status request failure must not tear down live media. */ }
+      } catch (reason) {
+        if (alive && roomRef.current === requestedRoom && reason instanceof ApiError && reason.status === 404) {
+          await connectionRef.current?.close(); connectionRef.current = null;
+          setConnected(false); setLevel(0); setConnection("活動已不存在");
+          setError("這場活動已不存在或已被清理。請建立新活動。");
+          saveRoom(null);
+        }
+      }
       finally { polling = false; }
     };
     const onVisibilityChange = () => { if (document.visibilityState === "visible") void poll(); };
