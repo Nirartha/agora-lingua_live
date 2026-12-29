@@ -69,7 +69,6 @@ export function Studio() {
   useEffect(() => {
     mounted.current = true;
     refreshSetup();
-    const sharingTimer = setInterval(refreshSetup, 10000);
     let hasSavedRoom = false;
     try {
       const saved = sessionStorage.getItem(SAVED_ROOM);
@@ -83,7 +82,7 @@ export function Studio() {
       }
     } catch { sessionStorage.removeItem(SAVED_ROOM); }
     if (!hasSavedRoom) setDirection(defaultDirection(locale));
-    return () => { mounted.current = false; clearInterval(sharingTimer); void connectionRef.current?.close(); };
+    return () => { mounted.current = false; void connectionRef.current?.close(); };
   }, [refreshSetup, saveRoom, locale]);
 
   useEffect(() => {
@@ -92,7 +91,7 @@ export function Studio() {
     const controller = new AbortController();
     let polling = false;
     const poll = async () => {
-      if (polling || busyRef.current) return;
+      if (polling || busyRef.current || document.visibilityState === "hidden") return;
       polling = true;
       const requestedRoom = roomRef.current;
       try {
@@ -105,8 +104,10 @@ export function Studio() {
       } catch { /* A temporary status request failure must not tear down live media. */ }
       finally { polling = false; }
     };
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void poll(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     void poll(); const timer = setInterval(poll, 5000);
-    return () => { alive = false; controller.abort(); clearInterval(timer); };
+    return () => { alive = false; controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", onVisibilityChange); };
   }, [room?.session.id, saveRoom]);
 
   useEffect(() => {

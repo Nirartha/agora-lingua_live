@@ -60,8 +60,8 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
       }
     };
     void connect();
-    const poll = setInterval(async () => {
-      if (polling || eventEnded) return;
+    const poll = async () => {
+      if (polling || eventEnded || document.visibilityState === "hidden") return;
       polling = true;
       try {
         const data = await api<EventResult>(`/api/events/${eventId}`, { signal: controller.signal });
@@ -69,15 +69,19 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
         setSession(data.session);
         if (data.session.status === "STOPPED" || (data.session.expiresAt !== null && data.session.expiresAt < Date.now())) {
           eventEnded = true;
-          clearInterval(poll);
+          clearInterval(timer);
           setError("");
           setConnection(data.session.error || "活動已結束");
           await transport?.close();
         }
       } catch { /* Keep current captions during temporary status request failures. */ }
       finally { polling = false; }
-    }, 5000);
-    return () => { alive = false; controller.abort(); clearInterval(poll); void transport?.close(); transportRef.current = null; };
+    };
+    void poll();
+    const timer = setInterval(poll, 5000);
+    const onVisibilityChange = () => { if (document.visibilityState === "visible") void poll(); };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => { alive = false; controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", onVisibilityChange); void transport?.close(); transportRef.current = null; };
   }, [eventId, retry]);
 
   const ended = session?.status === "STOPPED" || !!session && (session.expiresAt !== null && session.expiresAt < Date.now());
