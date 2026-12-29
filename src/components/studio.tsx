@@ -104,6 +104,7 @@ export function Studio() {
         if (!alive || !roomRef.current || busyRef.current || roomRef.current !== requestedRoom) return;
         saveRoom({ ...roomRef.current, session: data.session });
         if (data.session.status === "STOPPED") {
+          await connectionRef.current?.publishStatus("STOPPED", data.session.error || "翻譯服務已中斷。").catch(() => {});
           await connectionRef.current?.close(); connectionRef.current = null; setConnected(false); setLevel(0); setConnection(data.session.error || "活動已結束");
         }
       } catch (reason) {
@@ -190,15 +191,21 @@ export function Studio() {
     const current = roomRef.current;
     if (!current || busyRef.current) return;
     busyRef.current = true; setBusy("停止翻譯"); setError("");
-    // Release capture even if the REST stop fails. Keep the room for stop retry.
-    await connectionRef.current?.close(); connectionRef.current = null;
+    // Keep RTM open until the server confirms stop, so viewers receive the
+    // lifecycle event immediately. It is still closed if the REST call fails.
+    const transport = connectionRef.current;
     await archive.flush().catch(() => {});
-    setConnected(false); setMuted(false); setLevel(0);
     try {
       const result = await api<EventResult>(`/api/events/${current.session.id}/stop`, { method: "POST", key: current.hostKey });
+      await transport?.publishStatus("STOPPED", result.session.error || "活動已結束").catch(() => {});
       saveRoom({ ...current, session: result.session }); setConnection("活動已結束");
     } catch (reason) { setError(reason instanceof Error ? reason.message : "停止尚未完成，請再次嘗試。"); }
-    finally { setBusy(""); busyRef.current = false; }
+    finally {
+      await transport?.close();
+      if (connectionRef.current === transport) connectionRef.current = null;
+      setConnected(false); setMuted(false); setLevel(0);
+      setBusy(""); busyRef.current = false;
+    }
   };
 
   const inspectAgent = async () => {

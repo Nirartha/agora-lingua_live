@@ -20,6 +20,7 @@ interface Options {
   onCaptions: (captions: Caption[]) => void;
   onConnection: (state: string) => void;
   onError: (message: string) => void;
+  onStatus?: (status: "STOPPED" | "ERROR", message?: string) => void;
   onInputEnded?: () => void;
   microphoneId?: string;
   inputStream?: MediaStream;
@@ -138,11 +139,23 @@ export class BrowserSession {
       await rtmClient().open(this.owner, `${credentials.appId}:${credentials.uid}`, () => new AgoraRTM.RTM(credentials.appId, String(credentials.uid)), async (client) => {
       this.assertOpen();
       const messageListener = (event: import("agora-rtm").RTMEvents.MessageEvent) => {
-        if (this.closed || event.channelName !== session.channel || event.publisher !== String(session.agentUid)) return;
-        const captions = this.buffer.accept(event.publisher, event.message);
-        if (captions) {
-          this.options.onCaptions(captions);
-          this.scheduleCaptionExpiry();
+        if (this.closed || event.channelName !== session.channel) return;
+        if (event.publisher === String(session.agentUid)) {
+          const captions = this.buffer.accept(event.publisher, event.message);
+          if (captions) {
+            this.options.onCaptions(captions);
+            this.scheduleCaptionExpiry();
+          }
+          return;
+        }
+        if (event.publisher !== String(session.hostUid) || !this.options.onStatus) return;
+        try {
+          const raw = typeof event.message === "string" ? event.message : new TextDecoder().decode(event.message);
+          const status = JSON.parse(raw) as { object?: string; status?: string; message?: string };
+          if (status.object !== "lingua.session.status" || (status.status !== "STOPPED" && status.status !== "ERROR")) return;
+          this.options.onStatus(status.status, typeof status.message === "string" ? status.message : undefined);
+        } catch {
+          // Non-JSON host messages are unrelated to session lifecycle.
         }
       };
       const linkListener = (event: import("agora-rtm").RTMEvents.LinkStateEvent) => {
@@ -208,6 +221,11 @@ export class BrowserSession {
   }
 
   async mute(value: boolean) { await this.microphone?.setMuted(value); }
+  async publishStatus(status: "STOPPED" | "ERROR", message?: string) {
+    if (this.closed || !this.options.host) return;
+    const payload = JSON.stringify({ object: "lingua.session.status", status, ...(message ? { message } : {}) });
+    await rtmClient().use(this.owner, client => client.publish(this.options.session.channel, payload));
+  }
   volume() { return this.microphone?.getVolumeLevel() ?? 0; }
   stats() { return this.buffer.stats(); }
   async close() {

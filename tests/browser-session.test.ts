@@ -69,6 +69,17 @@ test("source reselection shares one transcript buffer and keeps sequence and cor
   await second.close();
 });
 
+test("host lifecycle messages update viewers without being parsed as captions", async () => {
+  const f = fixture();
+  const statuses: { status: string; message?: string }[] = [];
+  const connection = new BrowserSession({ ...f.options, onStatus: (status, message) => statuses.push({ status, message }) }, f.sdk);
+  await connection.connect();
+  f.emit("message", { channelName: "channel", publisher: "11", message: JSON.stringify({ object: "lingua.session.status", status: "STOPPED", message: "主持人已結束活動。" }) });
+  f.emit("message", { channelName: "channel", publisher: "11", message: "unrelated host message" });
+  assert.deepEqual(statuses, [{ status: "STOPPED", message: "主持人已結束活動。" }]);
+  await connection.close();
+});
+
 test("same UID takeover never triggers automatic relogin", async () => {
   const f=fixture(), connection=new BrowserSession(f.options,f.sdk);await connection.connect();
   f.emit('linkState',{currentState:'FAILED',reasonCode:'SAME_UID_LOGIN'});await tick();

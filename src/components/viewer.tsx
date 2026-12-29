@@ -30,6 +30,7 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
     let polling = true;
     let eventEnded = false;
     let transport: BrowserSession | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | undefined;
     const controller = new AbortController();
     const viewerKey = `lingua-viewer-${eventId}`;
     setError(""); setCaptions([]); setConnection("正在連接活動");
@@ -51,6 +52,16 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
           onCaptions: (items) => { if (alive) setCaptions(items); },
           onConnection: (value) => { if (alive) setConnection(value); },
           onError: (message) => { if (alive) setError(message); },
+          onStatus: (status, message) => {
+            if (!alive) return;
+            eventEnded = true;
+            if (pollTimer) clearInterval(pollTimer);
+            const detail = message || (status === "ERROR" ? "翻譯服務發生異常。" : "活動已結束。");
+            setSession(current => current ? { ...current, status: "STOPPED", error: detail } : current);
+            setError("");
+            setConnection(detail);
+            void transport?.close();
+          },
         });
         transportRef.current = transport;
         await transport.connect();
@@ -69,7 +80,7 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
         setSession(data.session);
         if (data.session.status === "STOPPED" || (data.session.expiresAt !== null && data.session.expiresAt < Date.now())) {
           eventEnded = true;
-          clearInterval(timer);
+          if (pollTimer) clearInterval(pollTimer);
           setError("");
           setConnection(data.session.error || "活動已結束");
           await transport?.close();
@@ -77,7 +88,7 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
       } catch (reason) {
         if (alive && reason instanceof ApiError && reason.status === 404) {
           eventEnded = true;
-          clearInterval(timer);
+          if (pollTimer) clearInterval(pollTimer);
           setSession(null);
           setCaptions([]);
           setConnection("活動已不存在");
@@ -88,10 +99,10 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
       finally { polling = false; }
     };
     void poll();
-    const timer = setInterval(poll, 5000);
+    pollTimer = setInterval(poll, 30000);
     const onVisibilityChange = () => { if (document.visibilityState === "visible") void poll(); };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => { alive = false; controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", onVisibilityChange); void transport?.close(); transportRef.current = null; };
+    return () => { alive = false; controller.abort(); if (pollTimer) clearInterval(pollTimer); document.removeEventListener("visibilitychange", onVisibilityChange); void transport?.close(); transportRef.current = null; };
   }, [eventId, retry]);
 
   const ended = session?.status === "STOPPED" || !!session && (session.expiresAt !== null && session.expiresAt < Date.now());
