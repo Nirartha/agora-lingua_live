@@ -50,7 +50,7 @@ sequenceDiagram
 
 Our application routes are `POST /api/events`, `GET /api/events/{id}`, `POST /api/events/{id}/tokens`, `start`, `stop`, `agent`, and protected `POST /api/cleanup`.
 
-The V2V adapter uses `POST join`, `GET agents/{agentId}`, and `POST agents/{agentId}/leave` under the configured project service contract. These are short control requests. Host and viewer poll our event endpoint every five seconds. For a running event the backend shares one Agora status check per event every 30 seconds while requests continue. If Agora confirms the Agent ended, the event closes and the viewer sees that translation was interrupted. Transient query errors keep the last confirmed state.
+The V2V adapter uses `POST join`, `GET agents/{agentId}`, and `POST agents/{agentId}/leave` under the configured project service contract. These are short control requests. The host polls our event endpoint every five seconds after access authorization, and broadcasts confirmed stop or Agent-ended status over the Agora RTM channel. Viewers read the event once when joining and receive lifecycle changes from the host over RTM; they do not run a periodic Vercel status poll. If the host page is closed before broadcasting, viewers keep their current RTM connection state until they reconnect or reload, which matches this demo's host-led operating model.
 
 RTC/RTM SDK connections carry real-time data directly. Vercel does not host a persistent WebSocket broadcast server or relay every audio frame/caption. The optional local audience gateway serves pages/status/viewer tokens only; it denies host controls, server settings and source maps.
 

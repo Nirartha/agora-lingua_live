@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Globe2, Languages, LoaderCircle, RotateCcw, ShieldCheck } from "lucide-react";
 import { Brand, Footer } from "./brand";
 import { Captions } from "./captions";
-import { ApiError, api, type EventResult, type Grant } from "@/lib/client";
+import { api, type EventResult, type Grant } from "@/lib/client";
 import { BrowserSession } from "@/lib/browser-session";
 import { DIRECTIONS, STATUS_LABELS, type PublicSession } from "@/lib/contracts";
 import type { Caption } from "@/lib/transcripts";
@@ -27,10 +27,8 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
 
   useEffect(() => {
     let alive = true;
-    let polling = true;
     let eventEnded = false;
     let transport: BrowserSession | null = null;
-    let pollTimer: ReturnType<typeof setInterval> | undefined;
     const controller = new AbortController();
     const viewerKey = `lingua-viewer-${eventId}`;
     setError(""); setCaptions([]); setConnection("正在連接活動");
@@ -41,7 +39,7 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
     };
     const connect = async () => {
       try {
-        const data = await api<EventResult>(`/api/events/${eventId}`, { signal: controller.signal }).finally(() => { polling = false; });
+        const data = await api<EventResult>(`/api/events/${eventId}`, { signal: controller.signal });
         if (!alive) return;
         setSession(data.session);
         if (data.session.status === "STOPPED" || (data.session.expiresAt !== null && data.session.expiresAt < Date.now())) { eventEnded = true; setConnection(data.session.error || "活動已結束"); return; }
@@ -55,7 +53,6 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
           onStatus: (status, message) => {
             if (!alive) return;
             eventEnded = true;
-            if (pollTimer) clearInterval(pollTimer);
             const detail = message || (status === "ERROR" ? "翻譯服務發生異常。" : "活動已結束。");
             setSession(current => current ? { ...current, status: "STOPPED", error: detail } : current);
             setError("");
@@ -71,38 +68,7 @@ export function Viewer({ eventId, mode = "standard" }: { eventId: string; mode?:
       }
     };
     void connect();
-    const poll = async () => {
-      if (polling || eventEnded || document.visibilityState === "hidden") return;
-      polling = true;
-      try {
-        const data = await api<EventResult>(`/api/events/${eventId}`, { signal: controller.signal });
-        if (!alive) return;
-        setSession(data.session);
-        if (data.session.status === "STOPPED" || (data.session.expiresAt !== null && data.session.expiresAt < Date.now())) {
-          eventEnded = true;
-          if (pollTimer) clearInterval(pollTimer);
-          setError("");
-          setConnection(data.session.error || "活動已結束");
-          await transport?.close();
-        }
-      } catch (reason) {
-        if (alive && reason instanceof ApiError && reason.status === 404) {
-          eventEnded = true;
-          if (pollTimer) clearInterval(pollTimer);
-          setSession(null);
-          setCaptions([]);
-          setConnection("活動已不存在");
-          setError("找不到這場活動，請確認分享網址。");
-          await transport?.close();
-        }
-      }
-      finally { polling = false; }
-    };
-    void poll();
-    pollTimer = setInterval(poll, 30000);
-    const onVisibilityChange = () => { if (document.visibilityState === "visible") void poll(); };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    return () => { alive = false; controller.abort(); if (pollTimer) clearInterval(pollTimer); document.removeEventListener("visibilitychange", onVisibilityChange); void transport?.close(); transportRef.current = null; };
+    return () => { alive = false; controller.abort(); void transport?.close(); transportRef.current = null; };
   }, [eventId, retry]);
 
   const ended = session?.status === "STOPPED" || !!session && (session.expiresAt !== null && session.expiresAt < Date.now());
