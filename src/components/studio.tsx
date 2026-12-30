@@ -91,7 +91,7 @@ export function Studio() {
     // Host status probing begins only after POST /api/events accepts the
     // access code, or a previously authorized room is restored. It is the
     // host's recovery path for an Agent that ends without an RTM event.
-    if (!room?.session.id || !accessConfirmed) return;
+    if (!room?.session.id || !accessConfirmed || room.session.status === "STOPPED") return;
     let alive = true;
     const controller = new AbortController();
     let polling = false;
@@ -123,7 +123,7 @@ export function Studio() {
     const timer = setInterval(poll, 15000);
     void poll();
     return () => { alive = false; controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", onVisibilityChange); };
-  }, [room?.session.id, saveRoom, accessConfirmed]);
+  }, [room?.session.id, room?.session.status, saveRoom, accessConfirmed]);
 
   useEffect(() => {
     const timer = setInterval(() => {
