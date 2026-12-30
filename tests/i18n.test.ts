@@ -42,6 +42,8 @@ test("UI messages localize counts, status and errors without changing arbitrary 
   assert.equal(translate("en", "本次連線 · 第 {first}–{last} 段", {first:38,last:137}), "This connection · Segments 38–137");
   assert.equal(translate("zh-TW", "{count} 段已保存", {count:137}), "137 段已保存");
   assert.equal(translate("en", "已連線"), "Connected");
+  assert.equal(translate("en", "選擇電腦音源"), "Select computer audio");
+  assert.equal(translate("en", "連接電腦音源"), "Connecting computer audio");
   assert.equal(translate("en", "找不到這場活動，請確認分享網址。"), "Event not found. Check the shared URL.");
   assert.equal(translate("en", "翻譯服務拒絕啟動（HTTP 403），請檢查 Project、REST 憑證與服務開通設定。"), "Translation start rejected (HTTP 403). Check the project, REST credentials and service activation.");
   assert.equal(translate("en", "客戶自己的活動標題"), "客戶自己的活動標題");

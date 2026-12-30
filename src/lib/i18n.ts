@@ -60,7 +60,7 @@ export const EN: Record<string, string> = {
   "版面資訊": "Layout info", "視窗": "Window", "可見": "Visible", "縮放": "Scale", "偏移": "Offset", "頁框": "Frame", "容器": "Container", "螢幕": "Screen",
   "相容閱讀": "Compatibility view", "標準閱讀": "Standard view", "旋轉後若被裁切，可切換為可捲動的閱讀版面": "If rotation clips the page, switch to a scrollable reading layout",
   "一場跨越語言的對話": "A conversation across languages",
-  "準備連線": "Preparing connection", "連接麥克風": "Connecting microphone", "啟動即時翻譯": "Starting live translation",
+  "準備連線": "Preparing connection", "選擇電腦音源": "Select computer audio", "連接電腦音源": "Connecting computer audio", "連接麥克風": "Connecting microphone", "啟動即時翻譯": "Starting live translation",
   "停止翻譯": "Stopping translation", "查詢服務": "Checking service", "尚未開始": "Not started", "活動已進行時間": "Event elapsed time",
   "進階設定": "Advanced settings", "停止": "Stop", "建立新活動": "New event", "關閉提示": "Dismiss notice",
   "服務尚未設定完成": "Service setup incomplete", "請設定 .env.local 中的 {fields}。": "Configure {fields} in .env.local.", "重新檢查": "Check again",
