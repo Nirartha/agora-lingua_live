@@ -88,9 +88,9 @@ export function Studio() {
   }, [refreshSetup, saveRoom, locale]);
 
   useEffect(() => {
-    // Host status polling begins only after POST /api/events accepts the
-    // access code, or a previously authorized room is restored. Viewer pages
-    // keep their separate read-only polling because viewers have no code.
+    // Host status probing begins only after POST /api/events accepts the
+    // access code, or a previously authorized room is restored. It is the
+    // host's recovery path for an Agent that ends without an RTM event.
     if (!room?.session.id || !accessConfirmed) return;
     let alive = true;
     const controller = new AbortController();
@@ -104,6 +104,7 @@ export function Studio() {
         if (!alive || !roomRef.current || busyRef.current || roomRef.current !== requestedRoom) return;
         saveRoom({ ...roomRef.current, session: data.session });
         if (data.session.status === "STOPPED") {
+          clearInterval(timer);
           await connectionRef.current?.publishStatus("STOPPED", data.session.error || "翻譯服務已中斷。").catch(() => {});
           await connectionRef.current?.close(); connectionRef.current = null; setConnected(false); setLevel(0); setConnection(data.session.error || "活動已結束");
         }
@@ -112,14 +113,15 @@ export function Studio() {
           await connectionRef.current?.close(); connectionRef.current = null;
           setConnected(false); setLevel(0); setConnection("活動已不存在");
           setError("這場活動已不存在或已被清理。請建立新活動。");
-          saveRoom(null); setAccessConfirmed(false);
+          saveRoom(null); setAccessConfirmed(false); clearInterval(timer);
         }
       }
       finally { polling = false; }
     };
     const onVisibilityChange = () => { if (document.visibilityState === "visible") void poll(); };
     document.addEventListener("visibilitychange", onVisibilityChange);
-    void poll(); const timer = setInterval(poll, 5000);
+    const timer = setInterval(poll, 15000);
+    void poll();
     return () => { alive = false; controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", onVisibilityChange); };
   }, [room?.session.id, saveRoom, accessConfirmed]);
 
